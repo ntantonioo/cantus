@@ -25,7 +25,7 @@ const DEFAULT_DATA = {
    O perfil de teste é: Coordenador / PIN 1234  (TROQUE!)
    ===================================================== */
 const COORDS = [
-  { name: "Coordenador", hash: "b48dcd2fd5f6d20fb98ac6e62730c114f8f84119cec2ab0c356f187a03fda449" }
+  { name: "Antonio", hash: "399e149ce1c66f8e44979a3901210a3ffe996f8ec4dd93c2c45b5fa21d5fcc4d" },
 ];
 const SALT = "cantus-v1|";
 
@@ -34,12 +34,17 @@ const STORE = "cantus-v1";
 const $ = id => document.getElementById(id);
 const SH = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const FL = ["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
-const CH = /^[A-G][#b]?(?:m|maj|min|dim|aug|sus|add|M)?[0-9]*(?:\([^)]*\))?(?:\/[A-G][#b]?)?$/;
+/* acorde: C, Cm, C7, C7M, Cmaj7, Cm7(b5), C°, C+, Csus4, Cadd9, C9, C/E, C#m7/G# ... */
+const CH = /^[A-G][#b]?(?:maj|min|dim|aug|sus|add|m|M|°|º|ø|\+|-|[0-9]|[#b](?=[0-9]))*(?:\([^)]*\))*(?:\/(?:[A-G][#b]?|[0-9]+))?$/;
+/* marcas que podem aparecer numa linha de cifra: | x2 N.C. Intro: */
+const NEU = /^(?:\|+|\/|-|–|—|%|x\d+|\d+x|\(\d+x\)|\(x\d+\)|N\.?C\.?|\.{2,}|[A-Za-zÀ-ú]+:)$/;
+const HDR = /^\s*\[([^\]]+)\]\s*$/;
 
 let D = load();
 let canEdit = false, who = null, ctx = null, cur = null;
 let fails = 0, lockUntil = 0;
-let semi = 0, showC = true, fs = 16, timer = null, speed = 1;
+let semi = 0, capo = 0, showC = true, showD = true, fs = 16, timer = null, speed = 1;
+let dcur = null, dvar = 0;
 
 function load() {
   try { const s = localStorage.getItem(STORE); if (s) return JSON.parse(s); } catch (e) {}
@@ -73,25 +78,97 @@ function tr(t, s) {
 }
 function shiftLine(l, s) {
   return l.replace(/(\S+)(\s*)/g, (m, t, sp) => {
-    const n = tr(t, s), d = n.length - t.length;
+    const n = CH.test(t) ? tr(t, s) : t, d = n.length - t.length;
     return n + (sp.length ? " ".repeat(Math.max(1, sp.length - d)) : "");
   });
 }
-const isChord = l => l.trim() && l.trim().split(/\s+/).every(x => CH.test(x));
+const isChord = l => {
+  const t = l.trim().split(/\s+/);
+  return !!l.trim() && t.every(x => CH.test(x) || NEU.test(x)) && t.some(x => CH.test(x));
+};
+
+/* cifra com acordes dentro da letra, ex.: Seja [D]bem-vindo [A]Espírito -> acorde em cima da letra */
+function expandInline(l) {
+  if (!/\[[^\]]+\]/.test(l)) return [l];
+  const p = l.split(/\[([^\]]+)\]/); let lyr = "", chl = "", found = false;
+  p.forEach((t, i) => {
+    if (i % 2 === 0) { lyr += t; return; }
+    if (CH.test(t.trim())) {
+      found = true;
+      const col = Math.max(lyr.length, chl.length ? chl.length + 1 : 0);
+      chl += " ".repeat(col - chl.length) + t.trim();
+    } else lyr += "[" + t + "]";
+  });
+  if (!found) return [l];
+  return lyr.trim() ? [chl, lyr.replace(/\s+$/, "")] : [chl];
+}
+/* remove caracteres invisíveis e letras "parecidas" que vêm ao copiar de outros sites */
+function clean(t) {
+  return String(t).replace(/\r/g, "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, "")
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ")
+    .replace(/\t/g, "    ")
+    .replace(/[\uFF21-\uFF3A\uFF41-\uFF5A]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[АВСЕ]/g, c => ({ "А": "A", "В": "B", "С": "C", "Е": "E" })[c])
+    .replace(/♯/g, "#").replace(/♭/g, "b");
+}
+function prepare(text) {
+  const out = [];
+  clean(text).split("\n").forEach(l => {
+    const h = l.match(HDR);
+    if (h && !CH.test(h[1].trim())) { out.push(l); return; }
+    expandInline(l).forEach(x => out.push(x));
+  });
+  return out;
+}
+function analyze(text) {
+  let c = 0, t = 0; const sus = [];
+  prepare(text).forEach(l => {
+    if (!l.trim()) return;
+    const h = l.match(HDR); if (h && !CH.test(h[1].trim())) return;
+    t++;
+    if (isChord(l)) { c++; return; }
+    const tk = l.trim().split(/\s+/);
+    if (tk.length <= 10 && tk.every(x => x.length <= 8) && tk.filter(x => /^[A-G]/.test(x)).length >= tk.length / 2) sus.push(tk.filter(x => !CH.test(x) && !NEU.test(x)));
+  });
+  return { c, t, sus };
+}
+const tkey = k => { k = String(k || "").trim(); return CH.test(k) ? tr(k, semi) : k; };
 
 function renderText() {
-  const out = [];
-  cur.text.split("\n").forEach(l => {
+  const out = [], seen = [], sh = semi - capo;
+  prepare(cur.text).forEach(l => {
     if (/^\s*\[.+\]\s*$/.test(l)) { out.push('<span class="sec">' + esc(l.trim().slice(1, -1)) + "</span>"); return; }
-    if (isChord(l)) { if (showC) out.push('<span class="c">' + esc(shiftLine(l, semi)) + "</span>"); return; }
+    if (isChord(l)) {
+      const t = shiftLine(l, sh);
+      t.trim().split(/\s+/).forEach(x => { if (CH.test(x) && !seen.includes(x)) seen.push(x); });
+      if (showC) out.push('<span class="c">' + esc(t).replace(/\S+/g, x => '<span class="ch" data-a="chord" data-i="' + x + '">' + x + "</span>") + "</span>");
+      return;
+    }
     out.push(esc(l));
   });
   $("txt").innerHTML = out.join("\n");
   $("txt").style.setProperty("--fs", fs + "px");
-  $("tl").textContent = cur.key ? "Tom " + tr(cur.key, semi) : (semi ? "Transp. " + semi : "");
+  $("tl").textContent = cur.key ? tkey(cur.key) : (semi ? (semi > 0 ? "+" : "") + semi : "—");
+  $("cl").textContent = capo ? capo + "ª" : "sem";
   $("ch").textContent = showC ? "Só letra" : "Com cifra";
+  $("dgt").classList.toggle("on", showD);
   $("body").className = showC ? "" : "proj";
+  $("dg").innerHTML = showC && showD ? seen.map(n => {
+    const v = chordVoicings(n)[0];
+    return v ? '<button class="dcard" data-a="chord" data-i="' + esc(n) + '"><b>' + esc(n) + "</b>" + chordSVG(v, 64) + "</button>" : "";
+  }).join("") : "";
 }
+
+/* janela com o acorde grande e o botão Variar */
+function drawChord() {
+  const vs = chordVoicings(dcur);
+  $("cn").textContent = dcur;
+  $("cv").innerHTML = vs.length ? chordSVG(vs[dvar], 190) : '<p class="meta">Diagrama não disponível para este acorde.</p>';
+  $("cc").textContent = vs.length > 1 ? "Posição " + (dvar + 1) + " de " + vs.length : "";
+  $("cvb").style.display = vs.length > 1 ? "" : "none";
+}
+function showChord(n) { dcur = n; dvar = 0; drawChord(); if (!$("cd").open) $("cd").showModal(); }
 
 /* --- partes comuns --- */
 function setNav(tab) {
@@ -159,18 +236,19 @@ function listView(l) {
 }
 
 function songView(s) {
-  cur = s; semi = 0; showC = true; setNav(ctx ? "lists" : "songs");
+  cur = s; semi = 0; capo = 0; showC = true; setNav(ctx ? "lists" : "songs");
   const L = ctx && D.lists.find(l => l.id === ctx), i = L ? L.ids.indexOf(s.id) : -1;
   const nav = i >= 0 ? '<div class="nav">' + (i > 0 ? '<a href="#song-' + L.ids[i - 1] + '">‹ Anterior</a>' : "<span></span>") +
     "<span>" + esc(L.name) + " · " + (i + 1) + "/" + L.ids.length + "</span>" +
     (i < L.ids.length - 1 ? '<a href="#song-' + L.ids[i + 1] + '">Próxima ›</a>' : "<span></span>") + "</div>" : "";
   $("app").innerHTML = '<div class="bar"><a class="btn o" href="' + (L ? "#list-" + L.id : "#") + '">‹ Voltar</a>' +
-    '<button class="o" data-a="fm">A−</button><button class="o" data-a="fp">A+</button>' +
-    '<button class="o" data-a="tm">Tom −</button><button class="o" data-a="tp">Tom +</button><span id="tl"></span>' +
-    '<span class="sp"></span><button class="o" id="ch" data-a="ch">Só letra</button>' +
-    '<button class="o" id="as" data-a="as">Rolar</button><button class="o" data-a="sm">−</button><button class="o" data-a="sp">+</button>' +
+    '<span class="grp"><button class="o" data-a="fm" aria-label="Diminuir a letra">A−</button><button class="o" data-a="fp" aria-label="Aumentar a letra">A+</button></span>' +
+    '<span class="grp"><span class="lb">Tom</span><button class="o" data-a="tm" aria-label="Baixar o tom">−</button><span id="tl" class="val"></span><button class="o" data-a="tp" aria-label="Subir o tom">+</button></span>' +
+    '<span class="grp"><span class="lb">Capo</span><button class="o" data-a="cm" aria-label="Menos capotraste">−</button><span id="cl" class="val"></span><button class="o" data-a="cp" aria-label="Mais capotraste">+</button></span>' +
+    '<span class="sp"></span><button class="o" id="dgt" data-a="dgt">Diagramas</button><button class="o" id="ch" data-a="ch">Só letra</button>' +
+    '<span class="grp"><button class="o" id="as" data-a="as">Rolar</button><button class="o" data-a="sm" aria-label="Rolar mais devagar">−</button><button class="o" data-a="sp" aria-label="Rolar mais rápido">+</button></span>' +
     (canEdit ? '<button data-a="edit">Editar</button>' : "") + "</div>" + nav +
-    "<h2>" + esc(s.title) + '</h2><div class="meta">' + esc(s.artist) + '</div><div id="body"><pre id="txt"></pre></div>';
+    "<h2>" + esc(s.title) + '</h2><div class="meta">' + esc(s.artist) + '</div><div id="dg" class="dstrip"></div><div id="body"><pre id="txt"></pre></div>';
   renderText(); window.scrollTo(0, 0);
 }
 
@@ -185,8 +263,24 @@ function editView(id) {
     '<label for="f-a">Artista ou origem</label><input id="f-a" value="' + esc(s.artist) + '">' +
     '<label for="f-k">Tom original (ex.: G)</label><input id="f-k" value="' + esc(s.key) + '">' +
     '<label for="f-x">Letra e cifra</label><textarea id="f-x" rows="18" spellcheck="false">' + esc(s.text) + "</textarea>" +
+    '<p id="rc" class="meta" role="status"></p>' +
+    '<details class="help"><summary>Como escrever a cifra</summary><p>Há duas formas, e o site entende as duas:</p>' +
+    '<p><b>1. Acordes numa linha acima da letra</b> (a linha só pode ter acordes):</p><pre>D        A\nlinha da letra\nBm       G\noutra linha</pre>' +
+    '<p><b>2. Acordes entre colchetes dentro da letra:</b></p><pre>[D]linha da [A]letra</pre>' +
+    '<p>Aceita C, Cm, C7, C7M, Cmaj7, Cm7(b5), C/E, Csus4, Cadd9, C° e marcas como | e x2. Marque as partes com [Refrão], [Estrofe]… em uma linha só.</p></details>' +
     '<div class="actions"><button data-a="saveSong" data-i="' + id + '">Salvar música</button>' +
     (n ? "" : '<button class="d" data-a="delSong" data-i="' + id + '">Excluir</button>') + "</div>";
+  const upd = () => {
+    const r = analyze($("f-x").value);
+    let m = r.c ? "✓ " + r.c + " linha(s) de cifra reconhecida(s). O tom, o capotraste e o “Só letra” vão funcionar."
+      : r.t ? "⚠ Nenhuma linha de cifra reconhecida. Coloque os acordes sozinhos numa linha acima da letra, ou entre colchetes, como [D]Letra." : "";
+    if (r.sus.length) {
+      const bad = [...new Set(r.sus.flat())].slice(0, 4).map(x => "“" + x + "” (" + [...x].map(ch => "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")).join(" ") + ")").join(", ");
+      m += " ⚠ " + r.sus.length + " linha(s) parecem acordes mas não foram entendidas" + (bad ? ": " + bad : "") + ".";
+    }
+    $("rc").textContent = m;
+  };
+  $("f-x").oninput = upd; upd();
 }
 
 /* --- rotas (usa o # da URL) --- */
@@ -235,6 +329,11 @@ function act(a, i) {
   else if (a === "ch") { showC = !showC; renderText(); }
   else if (a === "as") { timer ? stop() : play(); }
   else if (a === "sm" || a === "sp") { speed = Math.min(4, Math.max(.3, speed + (a === "sp" ? .3 : -.3))); if (timer) { stop(); play(); } }
+  else if (a === "cm" || a === "cp") { capo = Math.max(0, Math.min(11, capo + (a === "cp" ? 1 : -1))); renderText(); }
+  else if (a === "dgt") { showD = !showD; renderText(); }
+  else if (a === "chord") showChord(i);
+  else if (a === "cvar") { dvar = (dvar + 1) % chordVoicings(dcur).length; drawChord(); }
+  else if (a === "cclose") $("cd").close();
   else if (a === "th") { document.documentElement.setAttribute("data-theme", isDark() ? "light" : "dark"); applyLogos(); }
   else if (a === "toggleEdit") {
     if (canEdit) { canEdit = false; who = null; try { sessionStorage.removeItem("cantus-auth"); } catch (e) {} route(); }
@@ -248,7 +347,7 @@ function act(a, i) {
     let s = i === "new" ? null : song(i);
     if (!s) { s = { id: uid() }; D.songs.push(s); }
     s.title = t; s.artist = $("f-a").value.trim(); s.key = $("f-k").value.trim();
-    s.text = $("f-x").value.replace(/\s+$/, "");
+    s.text = clean($("f-x").value).replace(/\s+$/, "");
     save(); location.hash = "song-" + s.id;
   }
   else if (a === "delSong") {
@@ -307,6 +406,7 @@ $("lf").onsubmit = async e => {
 };
 try { const t = sessionStorage.getItem("cantus-auth"), c = COORDS.find(x => x.hash === t); if (c) { canEdit = true; who = c.name; } } catch (e) {}
 
+$("cd").addEventListener("click", e => { if (e.target === $("cd")) $("cd").close(); });
 document.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) act(b.dataset.a, b.dataset.i); });
 window.addEventListener("hashchange", route);
 route();
