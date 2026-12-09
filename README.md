@@ -17,10 +17,6 @@ O **Cantus** é um site desenvolvido para organizar e disponibilizar cifras musi
 - CSS
 - JavaScript
 
-## 🚀 Projeto
-
-O Cantus está em desenvolvimento e busca oferecer uma plataforma simples, intuitiva e acessível para músicos e comunidades.
-
 ---
 
 Desenvolvido com dedicação para a música e a comunidade. 🎶
