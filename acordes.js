@@ -1,9 +1,4 @@
-/* =====================================================
-   Diagramas de acordes (violão)
-   Cordas da mais grave (6ª) para a mais aguda (1ª).
-   Cada posição é uma lista de 6 números: -1 = corda não
-   tocada, 0 = solta, 1+ = casa pressionada.
-   ===================================================== */
+// DIAGRAMAS DE ACORDES (VIOLAO)
 const NPC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const STR = [4, 9, 2, 7, 11, 4];   /* notas das cordas soltas: E A D G B E */
 
