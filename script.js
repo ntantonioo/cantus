@@ -1,10 +1,3 @@
-/* =====================================================
-   DADOS INICIAIS (valem para todo mundo que abrir o site)
-   Para deixar suas músicas fixas: use "Exportar" no modo
-   Coordenação e cole o conteúdo do arquivo no lugar abaixo.
-   Cifra: acordes em cima da letra. Seções entre colchetes,
-   ex.: [Refrão].
-   ===================================================== */
 const DEFAULT_DATA = {
   
   "songs": [
@@ -348,19 +341,16 @@ const DEFAULT_DATA = {
 }
 ;
 
-/* =====================================================
-   PERFIS DE COORDENAÇÃO
-   Cada perfil tem nome + PIN. O PIN nunca fica escrito aqui,
-   só o "hash" (impressão digital). Para criar perfis, abra
-   perfil.html, gere a linha e cole dentro da lista abaixo.
-   O perfil de teste é: Coordenador / PIN 1234  (TROQUE!)
-   ===================================================== */
+/**
+ * Perfis de Coordenação:
+ * NOME E PIN -> Hash feito para segurança
+ */
 const COORDS = [
   { name: "Antonio", hash: "399e149ce1c66f8e44979a3901210a3ffe996f8ec4dd93c2c45b5fa21d5fcc4d" },
 ];
 const SALT = "cantus-v1|";
 
-/* ===================== código ===================== */
+// CÓDIGO
 const STORE = "cantus-v1";
 const $ = id => document.getElementById(id);
 const SH = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
